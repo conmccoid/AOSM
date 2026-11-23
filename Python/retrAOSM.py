@@ -17,6 +17,7 @@ class AOSM:
         self.sizeTrace = np.shape(trace)[0] # size of trace (might be wrong size)
         self.sizeBlock = np.shape(block)[0] # size of block
 
+        # row and column indices of the trace block that are non-zero in the bottom left and top right blocks
         self.traceRows = np.flatnonzero(np.any(bottomLeft != 0, axis=1))
         self.traceCols = np.flatnonzero(np.any(topRight != 0, axis=0))
 
@@ -26,7 +27,7 @@ class AOSM:
         self.trace = trace[np.ix_(self.traceRows, self.traceCols)] # restricted trace block of the matrix
         self.traceGlobal = trace # global trace block of the matrix
 
-        self.rhsBlock = rhsBlock # right hand sides for each block
+        self.rhsBlock = rhsBlock # right hand side for each block
         self.rhsTrace = rhsTrace # right hand side for the trace
         mod = np.linalg.solve(self.block, self.rhsBlock)
         self.rhsMod = np.dot(self.bottomLeft, mod)
@@ -40,8 +41,7 @@ class AOSM:
             r, ri, _ = np.intersect1d(self.traceRows, allRows[j], assume_unique=True, return_indices=True)
             c, ci, _ = np.intersect1d(self.traceCols, allCols[j], assume_unique=True, return_indices=True)
             if r.size and c.size:
-                # store global indices that are shared between rank 'rank' and rank 'j'
-                self.nbr[j] = (ri, ci)
+                self.nbr[j] = (ri, ci) # store global indices that are shared between rank 'rank' and rank 'j'
 
     def setup(self):
         self.T0 = np.zeros(self.trace.shape) # initial T matrix
@@ -156,14 +156,15 @@ class AOSM:
         # otherwise, collectives like comm.alltoall() will hang
         uTraceGlobal = np.zeros((self.sizeTrace,))
         uTraceGlobal[self.traceRows] = uTrace/self.multiplicity
-        resTrace = self.traceGlobal @ uTraceGlobal
-        resTrace[self.traceRows] += self.bottomLeft @ uBlock
-        comm.Allreduce(MPI.IN_PLACE, resTrace, op=MPI.SUM)
-        resTrace -= self.rhsTrace
-
-        resBlock = self.block @ uBlock + self.topRight @ uTrace - self.rhsBlock
+        comm.Allreduce(MPI.IN_PLACE, uTraceGlobal, op=MPI.SUM) # sum all uTrace contributions from all processes
+        resTrace = np.zeros_like(uTraceGlobal)
+        resTrace[self.traceRows] = self.bottomLeft @ uBlock
+        comm.Allreduce(MPI.IN_PLACE, resTrace, op=MPI.SUM) # sum all contributions from all processes
+        resTrace += self.traceGlobal @ uTraceGlobal - self.rhsTrace # compute residual on trace
+        
+        resBlock = self.block @ uBlock + self.topRight @ uTraceGlobal[self.traceCols] - self.rhsBlock # compute residual on block
         res = np.linalg.norm(resBlock)**2
-        comm.allreduce(res, op=MPI.SUM) # copilot thinks this discards res?
+        res = comm.allreduce(res, op=MPI.SUM) # copilot thinks this discards res? fixed now (22.11.2026)?
         res += np.linalg.norm(resTrace)**2
         return np.sqrt(res)
 
@@ -214,10 +215,9 @@ class AOSM:
         # main loop
         counter=0
         while res > 1e-8: # while residual is large
-            # nb: TRACE IS NO LONGER RESTRICTED IN GLOBAL SOLVE (needs fixing)
-
             # build right hand side
             # off diagonal portions of Att
+            # nb: NEEDS FIXING (19.11.2026)
             send = [None]*size
             uTraceLocal = uTrace / self.multiplicity # weighted average for prolongation (important when multiplying by Att)
             for j, (ri,ci) in self.nbr.items():
