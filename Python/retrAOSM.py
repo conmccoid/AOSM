@@ -35,6 +35,7 @@ class AOSM:
         allRows = comm.allgather(self.traceRows) # gather row and col indices
         allCols = comm.allgather(self.traceCols)
         self.nbr = {} # initialize list of neighbours (?)
+        N = np.zeros(self.sizeTrace) # initialize multiplicity vector
         for j in range(size):
             if j == rank: continue # skip local objects
             # intersect traceRows and allRows[j]
@@ -42,6 +43,16 @@ class AOSM:
             c, ci, _ = np.intersect1d(self.traceCols, allCols[j], assume_unique=True, return_indices=True)
             if r.size and c.size:
                 self.nbr[j] = (ri, ci) # store global indices that are shared between rank 'rank' and rank 'j'
+                N[allRows[j]] += 1 # increment multiplicity for shared rows
+        weightsLocal = np.divide(1, N, out=np.zeros_like(N), where=N!=0) # weights for prolongation
+        # send weights to neighbours
+        send = [None]*size
+        for j, (ri, ci) in self.nbr.items():
+            send[j] = weightsLocal[allRows[j]] # send weights to neighbour j (now size of restricted trace in j)
+        recv = comm.alltoall(send)
+        self.weights = {} # initialize weights for each neighbour
+        for j, (ri, ci) in self.nbr.items():
+            self.weights[j] = recv[j] # store weights for each neighbour
 
     def setup(self):
         self.T0 = np.zeros(self.trace.shape) # initial T matrix
@@ -141,6 +152,17 @@ class AOSM:
         uTrace = ui[n:]
         return uBlock, uTrace, len(Wit), a # return updated solution for the subdomain
 
+    def globalizeUTrace(self, uTrace):
+        # average uTrace over all neighbouring processes
+        # if there is no self.multiplicity, compute self.multiplicity
+        if not hasattr(self, 'multiplicity'):
+            self.multiplicity = 1 + self.sumNeighbours(np.ones(self.traceCols.size),'col')
+        comm.Barrier()
+        uTraceGlobal = np.zeros(self.sizeTrace)
+        uTraceGlobal[self.traceCols] = uTrace / self.multiplicity
+        comm.Allreduce(MPI.IN_PLACE, uTraceGlobal, op=MPI.SUM)
+        return uTraceGlobal
+
     def formResidual(self, uBlock, uTrace):
         # nb: self.trace portion should also include all columns which have non-zero value for traceRows
         # rtr = -np.matmul(self.trace,uTrace)
@@ -154,14 +176,12 @@ class AOSM:
 
         # residual needs to be global so that subprocesses don't stop until everyone is done
         # otherwise, collectives like comm.alltoall() will hang
-        uTraceGlobal = np.zeros((self.sizeTrace,))
-        uTraceGlobal[self.traceRows] = uTrace/self.multiplicity
-        comm.Allreduce(MPI.IN_PLACE, uTraceGlobal, op=MPI.SUM) # sum all uTrace contributions from all processes
+        uTraceGlobal = self.globalizeUTrace(uTrace)
         resTrace = np.zeros_like(uTraceGlobal)
         resTrace[self.traceRows] = self.bottomLeft @ uBlock
         comm.Allreduce(MPI.IN_PLACE, resTrace, op=MPI.SUM) # sum all contributions from all processes
         resTrace += self.traceGlobal @ uTraceGlobal - self.rhsTrace # compute residual on trace
-        
+
         resBlock = self.block @ uBlock + self.topRight @ uTraceGlobal[self.traceCols] - self.rhsBlock # compute residual on block
         res = np.linalg.norm(resBlock)**2
         res = comm.allreduce(res, op=MPI.SUM) # copilot thinks this discards res? fixed now (22.11.2026)?
@@ -207,7 +227,6 @@ class AOSM:
         S = self.sumNeighbours(self.T, 'mat')
         lu = self.factorBlock(S)
 
-        self.multiplicity = 1 + self.sumNeighbours(np.ones(self.traceCols.size),'col')
         traceCols = self.traceGlobal[:,self.traceCols]
 
         res = self.formResidual(uBlock, uTrace)
@@ -217,13 +236,11 @@ class AOSM:
         while res > 1e-8: # while residual is large
             # build right hand side
             # off diagonal portions of Att
-            # nb: NEEDS FIXING (19.11.2026)
             send = [None]*size
-            uTraceLocal = uTrace / self.multiplicity # weighted average for prolongation (important when multiplying by Att)
             for j, (ri,ci) in self.nbr.items():
-                uTraceGlobal = uTraceLocal.copy()
-                uTraceGlobal[ci] = 0 # remove any part associated with i-th trace (I - Ri'Ri)
-                send[j] = traceCols @ uTraceGlobal # multiply all rows of Att by neighbouring uTrace
+                uTrace_j = uTrace * self.weights[j] # weighted average for prolongation (important when multiplying by Att)
+                uTrace_j[ci] = 0 # remove any part associated with i-th trace (I - Ri'Ri)
+                send[j] = traceCols @ uTrace_j # multiply all rows of Att by neighbouring uTrace
             recv = comm.alltoall(send) # receive neighbouring uTrace contributions
             rhsOffDiagonal = np.zeros(uTrace.shape)
             for j in self.nbr:
@@ -251,8 +268,5 @@ class AOSM:
                 print(f"Iteration: {counter}, Residual: {res}", flush=True)
 
         # average uTrace over all neighbouring processes
-        comm.Barrier()
-        uTraceGlobal = np.zeros(self.sizeTrace)
-        uTraceGlobal[self.traceCols] = uTrace / self.multiplicity
-        comm.Allreduce(MPI.IN_PLACE, uTraceGlobal, op=MPI.SUM)
+        uTraceGlobal = self.globalizeUTrace(uTrace)
         return uBlock, uTraceGlobal
