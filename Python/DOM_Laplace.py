@@ -32,15 +32,15 @@ def Laplace(N):
         elif nrank==2:
             trace_mask = (xx>-h/2) & (xx<h/2)
             block_mask = (xx < -h/2)
-            other_mask = (xx > h/2)
-            comm.send([
-                A[np.ix_(ind[other_mask], ind[other_mask])],
-                A[np.ix_(ind[other_mask], ind[trace_mask])],
-                A[np.ix_(ind[trace_mask], ind[other_mask])],
-                f[ind[other_mask]],
-                u[ind[other_mask]],
-                np.flatnonzero(other_mask)
-            ], dest=1)
+            other_mask = [[] for i in range(1,nrank)]
+            other_mask[0] = (xx > h/2)
+        elif nrank==4:
+            trace_mask = (np.isclose(xx, 0) | (np.isclose(yy, -h) & (xx < 0)) | (np.isclose(yy, h) & (xx > 0)))
+            block_mask = ((xx > h/2) & (yy > 3*h/2))
+            other_mask = [[] for i in range(1, 4)]
+            other_mask[0] = (xx < -h/2) & (yy < -3*h/2)
+            other_mask[1] = (xx > h/2) & (yy < h/2)
+            other_mask[2] = (xx < -h/2) & (yy > -h/2)
         elif nrank==9:
             trace_mask = (np.isclose(xx, -0.3) | np.isclose(xx, 0.3)) ^ (np.isclose(yy, -0.3) | np.isclose(yy, 0.3))
             block_mask = ((xx < -0.3 -h/2) & (yy < -0.3-h/2)) | (np.isclose(xx, -0.3) & np.isclose(yy, -0.3))
@@ -53,15 +53,15 @@ def Laplace(N):
             other_mask[5] = ((xx < -0.3 -h/2) & (yy > 0.3 +h/2)) | (np.isclose(xx, -0.3) & np.isclose(yy, 0.3))
             other_mask[6] = (xx > -0.3 +h/2) & (xx < 0.3 -h/2) & (yy > 0.3 +h/2)
             other_mask[7] = ((xx > 0.3 +h/2) & (yy > 0.3 +h/2)) | (np.isclose(xx, 0.3) & np.isclose(yy, 0.3))
-            for i in range(1, 9):
-                comm.send([
-                    A[np.ix_(ind[other_mask[i-1]], ind[other_mask[i-1]])],
-                    A[np.ix_(ind[other_mask[i-1]], ind[trace_mask])],
-                    A[np.ix_(ind[trace_mask], ind[other_mask[i-1]])],
-                    f[ind[other_mask[i-1]]],
-                    u[ind[other_mask[i-1]]],
-                    np.flatnonzero(other_mask[i-1])
-                ], dest=i)
+        for i in range(1, nrank):
+            comm.send([
+                A[np.ix_(ind[other_mask[i-1]], ind[other_mask[i-1]])],
+                A[np.ix_(ind[other_mask[i-1]], ind[trace_mask])],
+                A[np.ix_(ind[trace_mask], ind[other_mask[i-1]])],
+                f[ind[other_mask[i-1]]],
+                u[ind[other_mask[i-1]]],
+                np.flatnonzero(other_mask[i-1])
+            ], dest=i)
         trace_data = (A[np.ix_(ind[trace_mask], ind[trace_mask])],
                     f[ind[trace_mask]],
                     u[ind[trace_mask]],
