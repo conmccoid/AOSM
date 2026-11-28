@@ -3,6 +3,7 @@
 
 import numpy as np
 from scipy.linalg import lu_factor, lu_solve
+from trAOSM import MGS
 
 # for an eventual sparse version
 from scipy.sparse.linalg import spsolve
@@ -79,23 +80,6 @@ class AOSM:
         matrix = np.block([[self.block, self.topRight],[self.bottomLeft, self.trace + T]])
         return lu_factor(matrix)
 
-    def MGS(self, Wit, Wii, Vi, dit, dii, Ati):
-        # Modified Gram-Schmidt orthogonalization (one step)
-        Wii.append(dii)
-        Wit.append(dit)
-        Vi.append(-np.dot(Ati, dii) + np.dot(self.T0, dit))
-        for k in range(len(Wit)-1):
-            r = np.dot(Wit[k], Wit[-1])
-            Wit[-1] -= r * Wit[k]
-            Wii[-1] -= r * Wii[k]
-            Vi[-1] -= r * Vi[k]
-        a = np.linalg.norm(Wit[-1])
-        Wit[-1] /= a
-        Wii[-1] /= a
-        Vi[-1] /= a
-        return a
-        # not sure if this function will correctly modify Wit, Wii and Vi externally
-
     def adaptTransmission(self, tol, maxit):
         # adapt transmission conditions for a specific block
 
@@ -145,7 +129,7 @@ class AOSM:
             ui += a*di # update solution
             dii = di[:n]
             dit = di[n:] # difference on trace
-            a = a * self.MGS(Wit, Wii, Vi, dit, dii, Ati) # MGS orthogonalization
+            a = a * MGS(Wit, Wii, Vi, dit, dii, Ati) # MGS orthogonalization
             print(f"Process {rank}: Iteration {len(Wit)}, norm of difference: {a}", flush=True)
 
         uBlock = ui[:n]
