@@ -3,7 +3,11 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import spsolve
 import matplotlib.pyplot as plt
 
-from retrAOSM import AOSM
+from mpi4py import MPI
+comm = MPI.COMM_WORLD
+
+from retrAOSM import retrAOSM
+from trAOSM import trAOSM
 from MAT_SymLaplace import SymLaplace
 from DOM_Laplace import Laplace, calcError
 
@@ -17,7 +21,7 @@ def main():
     # domain
     block, trace, topRight, bottomLeft, rhsBlock, rhsTrace, uBlock, uTrace, indices, trace_indices = Laplace(N)
 
-    solver = AOSM(block, trace, topRight, bottomLeft, rhsBlock, rhsTrace) # needs rewrite
+    solver = retrAOSM(block, trace, topRight, bottomLeft, rhsBlock, rhsTrace, comm) # needs rewrite
     vBlock, vTrace = solver.main(tol, len(rhsTrace))
 
     # compare against the exact sparse solve
