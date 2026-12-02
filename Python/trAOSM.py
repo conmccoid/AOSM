@@ -13,49 +13,25 @@ from mpi4py import MPI
 from AOSM import AOSM
 
 class trAOSM(AOSM):
-    def rhsMods(self):
-        mod = np.linalg.solve(self.block, self.rhsBlock)
-        self.rhsMod = np.dot(self.bottomLeft, mod)
-
     def setup(self):
         self.T0 = np.zeros((self.sizeTrace, self.sizeTrace)) # initial T matrix
         self.T = self.T0.copy()
         self.S = np.zeros((self.sizeTrace, self.sizeTrace))
 
-    def adaptTransmission(self, tol, maxit):
-        # adapt transmission conditions for a specific block
-
+    def formSystem(self):
+        mod = np.linalg.solve(self.block, self.rhsBlock)
+        rhsMod = np.dot(self.bottomLeft, mod)
         # modify RHS
-        self.rhsMods()
         rhsModTotal = np.zeros(self.sizeTrace)
-        self.comm.Allreduce(self.rhsMod, rhsModTotal, op=MPI.SUM)
-        ftri = self.rhsTrace - rhsModTotal + 2*self.rhsMod
+        self.comm.Allreduce(rhsMod, rhsModTotal, op=MPI.SUM)
+        ftri = self.rhsTrace - rhsModTotal + 2*rhsMod
 
         # initial guesses
         # uit = ftri
-        uit = np.random.rand(self.sizeTrace) # random initial guess for the trace
-        uii = -np.linalg.solve(self.block, self.topRight @ uit)
-        f = np.concatenate((self.rhsBlock, ftri - self.bottomLeft @ uii + self.T0 @ uit))
-        lu = self.factorBlock(self.T0)
-        u = lu_solve(lu, f) # initial solution for the block
-
-        # initial difference vectors
-        uBlock, uTrace = self.split(u)
-        di = uBlock - uii
-        dt = uTrace - uit
-        a = self.MGS(dt,di)
-
-        # main loop for MGS orthogonalization
-        while a > tol and len(self.WTrace) < maxit:
-            z = lu_solve(lu, np.concatenate((np.zeros(self.sizeBlock), self.V[-1]))) # solve main block
-            d = self.Woodbury(z)
-            u += a*d
-            di, dt = self.split(d)
-            a = a * self.MGS(dt, di) # MGS orthogonalization
-            print(f"Process {self.rank}: Iteration {len(self.WTrace)}, norm of difference: {a}", flush=True)
-
-        uBlock, uTrace = self.split(u)
-        return uBlock, uTrace, len(self.WTrace), a # return updated solution for the subdomain
+        ut = np.random.rand(self.sizeTrace) # random initial guess for the trace
+        ui = -np.linalg.solve(self.block, self.topRight @ ut)
+        f = np.concatenate((self.rhsBlock, ftri - self.bottomLeft @ ui + self.T0 @ ut))
+        return ui, ut, f
 
     def formResidual(self, uBlock, uTrace):
         rtrTotal = -np.matmul(self.bottomLeft, uBlock)

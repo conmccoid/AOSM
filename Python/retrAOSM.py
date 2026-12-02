@@ -50,9 +50,7 @@ class retrAOSM(AOSM):
         matrix = np.block([[self.block, self.topRight],[self.bottomLeft, self.traceLocal + T]])
         return lu_factor(matrix)
 
-    def adaptTransmission(self, tol, maxit):
-        # adapt transmission conditions for a specific block
-
+    def formSystem(self):
         # rename variables for brevity
         rhsModLocal = np.zeros(self.sizeTrace)
         rhsModLocal[self.traceRows] = self.rhsMod
@@ -66,26 +64,7 @@ class retrAOSM(AOSM):
         # uit = ftri
         ui = -np.linalg.solve(self.block, self.topRight @ ut)
         f = np.concatenate((self.rhsBlock, ftri - self.bottomLeft @ ui + self.T0 @ ut))
-        lu = self.factorBlock(self.T0)
-        u = lu_solve(lu, f) # initial solution for the block
-
-        # initial difference vectors
-        uBlock, uTrace = self.split(u)
-        di = uBlock - ui
-        dt = uTrace - ut
-        a = self.MGS(dt, di)
-
-        # main loop for MGS orthogonalization
-        while a > tol and len(self.WTrace) < maxit:
-            z = lu_solve(lu, np.concatenate((np.zeros(self.sizeBlock), self.V[-1]))) # solve main block
-            d = self.Woodbury(z)
-            u += a*d
-            di, dt = self.split(d)
-            a = a * self.MGS(dt, di)
-            print(f"Process {self.rank}: Iteration {len(self.WTrace)}, norm of difference: {a}", flush=True)
-
-        uBlock, uTrace = self.split(u)
-        return uBlock, uTrace, len(self.WTrace), a # return updated solution for the subdomain
+        return ui, ut, f
 
     def globalizeUTrace(self, uTrace):
         # average uTrace over all neighbouring processes
