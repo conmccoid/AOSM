@@ -41,7 +41,7 @@ class trAOSM(AOSM):
         rtr = self.rhsTrace + rtrTotal + rtrTrace/self.size
         return rtr
 
-    def main(self,tol,maxit):
+    def main(self,tol,maxit,sym=False):
         # initial guess
         # problem parameters
 
@@ -49,7 +49,7 @@ class trAOSM(AOSM):
 
         # prepare for global iteration
         uBlock, uTrace, N_it, _ = self.adaptTransmission(tol, maxit) # find adapted transmission conditions
-        self.T = self.formT() # update the T matrix for this block
+        self.T = self.formT(sym) # update the T matrix for this block
         N_total = self.comm.allreduce(N_it, op=MPI.SUM) # sum number of iterations from all processes
         if self.rank==0:
             print(f"Total number of iterations to adapt TCs: {N_total}", flush=True)
