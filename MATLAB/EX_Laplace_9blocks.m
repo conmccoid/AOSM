@@ -30,10 +30,10 @@ ind9 = ind((xx>0.3 & yy>0.3) | (xx==0.3 & yy==0.3));
 % ind10= ind((xx==0.3 & yy==0.3) | (xx==0.3 & yy==-0.3) | (xx==-0.3 & yy==0.3) | (xx==-0.3 & yy==-0.3));
 indtr= ind(xor( xx==-0.3 | xx==0.3,yy==-0.3 | yy==0.3 ));
 
-u0 = rand(length(indtr),1);
+u0 = rand(length(indtr),1); % using constant initial guesses leads to chaos in FOM and CG?
 [u_SM,r_global_SM] = ALGO_trSM(A,f,{ind1,ind2,ind3,ind4,ind5,ind6,ind7,ind8,ind9,indtr},rand(N,1),1e-8,length(indtr),99,99);
 [u_FOM,r_global_FOM,r_local_FOM] = ALGO_trAOSM(A,f,{ind1,ind2,ind3,ind4,ind5,ind6,ind7,ind8,ind9,indtr},u0,99,99);
-% [u_CG,r_global_CG,r_local_CG] = ALGO_trAOSM_CG(A,f,{ind1,ind2,ind3,ind4,ind5,ind6,ind7,ind8,ind9,indtr},u0,30,1e-16);
+[u_CG,r_global_CG,r_local_CG] = ALGO_trAOSM_CG(A,f,{ind1,ind2,ind3,ind4,ind5,ind6,ind7,ind8,ind9,indtr},u0,30,1e-16);
 
 %%
 figure(1)
@@ -42,16 +42,16 @@ figure(1)
 % subplot(1,2,2)
 % surf(reshape(u,101,101))
 subplot(1,2,1)
-surf(reshape(u_exact - u_FOM, 99,99))
+surf(reshape(u_exact - u_CG, 99,99))
 subplot(1,2,2)
-surf(reshape(u_exact - u_SM, 99,99))
+surf(reshape(u_exact - u_FOM, 99,99))
 
 figure(2)
 semilogy(1:length(r_global_SM),r_global_SM,'ko--', ...
     1:length(r_global_FOM),r_global_FOM,'rs--',...
+    1:length(r_global_CG),r_global_CG,'bo--',...
     'markersize',10,'linewidth',2)
-%     1:length(r_global_CG),r_global_CG,'bo--')
-legend('SM (Dirichlet)','FOM')%,'CG')
+legend('SM (Dirichlet)','FOM','CG')
 set(gca,'fontsize',20,'linewidth',2)
 
 % figure(3)
@@ -81,7 +81,7 @@ surf(reshape(u_SM,99,99))
 subplot(1,2,2)
 semilogy(1:length(r_global_SM),r_global_SM,'ko--', ...
     1:length(r_global_FOM),r_global_FOM,'rs--',...
+    1:length(r_global_CG),r_global_CG,'bo--',...
     'markersize',10,'linewidth',2)
-%     1:length(r_global_CG),r_global_CG,'bo--')
 legend('SM (Dirichlet)','FOM')%,'CG')
 set(gca,'fontsize',20,'linewidth',2)

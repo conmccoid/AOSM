@@ -84,8 +84,8 @@ for i=1:n-1                     % for each subdomain
     u_main(ind_i) = u_i(1:N_i);
     u_main(ind_tr)= u_main(ind_tr) + t_main{i}/2; % nb: denominator here is incredibly important, but unclear
 
-    figure(1)
-    surf(reshape(u_main,ny,nx))
+    % figure(1)
+    % surf(reshape(u_main,ny,nx))
 
 %     figure(2)
 %     subplot(1,2,1)
@@ -130,9 +130,9 @@ while norm(r)>1e-8 && iter<itermax
     r = f_tr - A(ind_tr,:)*u_main;% residual on the trace
     iter = iter+1;
 
-    figure(1)
-    title(['Residual: ',num2str(norm(r))])
-    surf(reshape(u_main,ny,nx))
-    pause(0.1)
-    err_out(iter)=norm(r);
+    % figure(1)
+    % title(['Residual: ',num2str(norm(r))])
+    % surf(reshape(u_main,ny,nx))
+    % pause(0.1)
+    % err_out(iter)=norm(r);
 end

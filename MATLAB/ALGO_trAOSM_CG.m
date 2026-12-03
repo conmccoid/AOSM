@@ -65,12 +65,15 @@ for i=1:n-1                     % for each subdomain
     V_i(:,1) = v/a; % first v vector
 
     iter = 1;                   % init iteration count
-    while a>tol && iter<itermax
+    aa=a;
+    a_save = zeros(M,1); a_save(1) = a;
+    aa_save = a_save;
+    while aa>tol && iter<itermax
         z_i = [A_ii, A_it; A_ti, A_tr + T_i] \ [sparse(N_i,1);V_i(:,iter)]; % seems to be often singular
         Z_ii(:,iter) = z_i(1:N_i);
         Z_it(:,iter) = z_i(N_i+1:end);
         d_i = [Z_ii(:,1:iter);Z_it(:,1:iter)] * ( (eye(iter) - diag(D_i(1:iter))*V_i(:,1:iter)'*Z_it(:,1:iter)) \ [zeros(iter-1,1);1]);
-        u_i = u_i + d_i;        % solve and soln update
+        u_i = u_i + aa*d_i;        % solve and soln update (nb: what should multiply d_i?)
         r_i(iter) = norm([2*A_ti, A_tr]*u_i - f_tr_i); % residual
         %---MGS---%
         W_ii(:,iter+1) = d_i(1:N_i);
@@ -78,13 +81,15 @@ for i=1:n-1                     % for each subdomain
         V_i(:,iter+1) = -A_ti*W_ii(:,iter+1) + T_i*W_it(:,iter+1);
         for k=1:iter
             % remove v from w
-            h_i = V_i(:,k)'*W_it(:,iter+1)*D_i(k); % new inner product for CG
-            W_it(:,iter+1) = W_it(:,iter+1) - h_i*W_it(:,k);
-            W_ii(:,iter+1) = W_ii(:,iter+1) - h_i*W_ii(:,k);
-            V_i(:,iter+1) = V_i(:,iter+1) - h_i*V_i(:,k);
-            % remove w from v
+            % h_i = V_i(:,k)'*W_it(:,iter+1)*D_i(k); % new inner product for CG
+            % W_it(:,iter+1) = W_it(:,iter+1) - h_i*W_it(:,k);
+            % W_ii(:,iter+1) = W_ii(:,iter+1) - h_i*W_ii(:,k);
+            % V_i(:,iter+1) = V_i(:,iter+1) - h_i*V_i(:,k);
+            % remove w from v (nb: numerical necessity?)
             g_i = W_it(:,k)'*V_i(:,iter+1)*D_i(k);
-            V_i(:,iter+1) = V_i(:,iter+1) - g_i*V_i(:,k); % no longer does Ew=v
+            V_i(:,iter+1) = V_i(:,iter+1) - g_i*V_i(:,k);
+            W_it(:,iter+1) = W_it(:,iter+1) - g_i*W_it(:,k);
+            W_ii(:,iter+1) = W_ii(:,iter+1) - g_i*W_ii(:,k);
             % I think I need to enforce symmetry instead
         end
         a = V_i(:,iter+1)'*W_it(:,iter+1);
@@ -94,6 +99,9 @@ for i=1:n-1                     % for each subdomain
         W_ii(:,iter+1) = W_ii(:,iter+1)/a;
         V_i(:,iter+1) = V_i(:,iter+1)/a;
         iter = iter+1;
+        aa= a*aa;
+        a_save(iter+1) = a;
+        aa_save(iter+1) = aa;
     end
 %     T_i = -A_ti * (A_ii \ A_it); % using the exact ABCs gives highly convergent method
     T_main{i} = T_i - V_i(:,1:iter)*diag(D_i(1:iter))*V_i(:,1:iter)'; % store adapted transmission conditions
@@ -108,9 +116,17 @@ for i=1:n-1                     % for each subdomain
     figure(1)
     surf(reshape(u_main,99,99))
     figure(2)
-    semilogy(r_i)
+    subplot(1,2,1)
+    plot(1:iter,D_i(1:iter),'r.--')
+    xlabel('Iteration')
+    ylabel('Sign of bilinear form')
+    subplot(1,2,2)
+    semilogy(1:iter, a_save(1:iter), 'r.--', 1:iter, aa_save(1:iter), 'bo--')
+    xlabel('Iteration')
+    ylabel('Measures of accuracy')
+    legend('A-norm of w','Norm of d')
     figure(3)
-    surf(log(abs(V_i(:,1:iter)'*W_it(:,1:iter) - diag(1./D_i(1:iter)))))
+    surf(log10(abs(V_i(:,1:iter)'*W_it(:,1:iter) - diag(D_i(1:iter)))))
     pause
 end
 
