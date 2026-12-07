@@ -2,7 +2,6 @@
 # We assume that input is the blocks of the larger matrix, with the trace already identified.
 
 import numpy as np
-from scipy.linalg import lu_factor, lu_solve
 
 # for an eventual sparse version
 from scipy.sparse.linalg import spsolve
@@ -18,7 +17,8 @@ class trAOSM(AOSM):
         self.T = self.T0.copy()
         self.S = np.zeros((self.sizeTrace, self.sizeTrace))
 
-    def formSystem(self):
+    def form_uf(self):
+        # form initial guesses for u and the RHS function f
         mod = np.linalg.solve(self.block, self.rhsBlock)
         rhsMod = np.dot(self.bottomLeft, mod)
         # modify RHS
@@ -59,7 +59,7 @@ class trAOSM(AOSM):
         T = np.zeros((self.sizeTrace, self.sizeTrace)) # initialize T matrix for summation
         self.comm.Allreduce(self.T, T, op=MPI.SUM) # gather T matrices from all processes
         self.S = T - self.T # update S matrices for each block
-        lu = self.factorBlock(self.S)
+        sys = self.formSys(self.S)
         
         rtr = self.formResidual(uBlock, uTrace)
 
@@ -73,7 +73,7 @@ class trAOSM(AOSM):
             rhsTraceTotal += self.rhsTrace
             rhsTrace = rhsTraceTotal - (np.matmul(self.T, uTrace) - np.matmul(self.bottomLeft, uBlock))
 
-            u = lu_solve(lu, np.concatenate((self.rhsBlock, rhsTrace))) # solve the global system
+            u = sys.solve(np.concatenate((self.rhsBlock, rhsTrace))) # solve the global system
             uBlock, uTrace = self.split(u) # store new solutions
 
             rtr = self.formResidual(uBlock, uTrace) # update residual

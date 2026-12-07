@@ -12,6 +12,13 @@ rank, size = comm.Get_rank(), comm.Get_size()
 # -- i: indicates variables associated with main block
 # -- t: indicates variables associated with interface
 
+class LUSys:
+    def __init__(self, A, B, C, D):
+        self.sys = lu_factor(np.block([[A,B],[C,D]]))
+
+    def solve(self,rhs):
+        return lu_solve(self.sys, rhs)
+
 class AOSM:
     def __init__(self, block, trace, topRight, bottomLeft, rhsBlock, rhsTrace, comm):
         self.comm = comm
@@ -60,9 +67,9 @@ class AOSM:
         return T
     # this should eventually be replaced with the Schur shuffle or similar
 
-    def factorBlock(self, T):
-        matrix = np.block([[self.block, self.topRight],[self.bottomLeft, self.trace + T]])
-        return lu_factor(matrix)
+    def formSys(self, T):
+        # form the main system on the subdomains
+        return LUSys(self.block, self.topRight, self.bottomLeft, self.trace + self.T0)
 
     def split(self, u):
         uBlock = u[:self.sizeBlock]
@@ -100,9 +107,9 @@ class AOSM:
     def adaptTransmission(self, tol, maxit):
         # adapt transmission conditions for a specific block
 
-        ui, ut, f = self.formSystem()
-        lu = self.factorBlock(self.T0)
-        u = lu_solve(lu, f) # initial solution for the block
+        ui, ut, f = self.form_uf()
+        sys = self.formSys(self.T0)
+        u = sys.solve(f) # initial solution for the block
 
         # initial difference vectors
         uBlock, uTrace = self.split(u)
@@ -112,7 +119,7 @@ class AOSM:
 
         # main loop for MGS orthogonalization
         while a > tol and len(self.WTrace) < maxit:
-            z = lu_solve(lu, np.concatenate((np.zeros(self.sizeBlock), self.V[-1]))) # solve main block
+            z = sys.solve(np.concatenate((np.zeros(self.sizeBlock), self.V[-1]))) # solve main block
             d = self.Woodbury(z)
             u += a*d
             di, dt = self.split(d)

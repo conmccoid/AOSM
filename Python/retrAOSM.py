@@ -2,14 +2,13 @@
 # We assume that input is the blocks of the larger matrix, with the trace already identified.
 
 import numpy as np
-from scipy.linalg import lu_factor, lu_solve
 
 # for an eventual sparse version
 from scipy.sparse.linalg import spsolve
 from scipy import sparse
 
 from mpi4py import MPI
-from AOSM import AOSM
+from AOSM import AOSM, LUSys
 
 class retrAOSM(AOSM):
     def restrictTrace(self):
@@ -46,11 +45,11 @@ class retrAOSM(AOSM):
         for j, (ri, ci) in self.nbr.items():
             self.weights[j] = recv[j] # store weights for each neighbour
 
-    def factorBlock(self, T):
-        matrix = np.block([[self.block, self.topRight],[self.bottomLeft, self.traceLocal + T]])
-        return lu_factor(matrix)
+    def formSys(self, T):
+        # form the main system on the subdomains
+        return LUSys(self.block, self.topRight, self.bottomLeft, self.traceLocal + T)
 
-    def formSystem(self):
+    def form_uf(self):
         # rename variables for brevity
         rhsModLocal = np.zeros(self.sizeTrace)
         rhsModLocal[self.traceRows] = self.rhsMod
@@ -129,7 +128,7 @@ class retrAOSM(AOSM):
 
         # gather all T matrices from all processes
         S = self.sumNeighbours(self.T, 'mat')
-        lu = self.factorBlock(S)
+        sys = self.formSys(S)
 
         traceCols = self.trace[:,self.traceCols]
 
@@ -162,7 +161,7 @@ class retrAOSM(AOSM):
             rhsTrace += self.rhsTrace[self.traceRows]
             rhsTrace -= rhsOffDiagonal
 
-            u = lu_solve(lu, np.concatenate((self.rhsBlock, rhsTrace))) # solve the (restricted) global system
+            u = sys.solve(np.concatenate((self.rhsBlock, rhsTrace))) # solve the (restricted) global system
             uBlock, uTrace = self.split(u) # store new solutions
 
             res = self.formResidual(uBlock, uTrace) # update residual
@@ -173,3 +172,4 @@ class retrAOSM(AOSM):
         # average uTrace over all neighbouring processes
         uTraceGlobal = self.globalizeUTrace(uTrace)
         return uBlock, uTraceGlobal
+# could the low order of accuracy be caused by kitty-corner subdomains at crosspoints?
