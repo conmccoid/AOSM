@@ -128,3 +128,35 @@ class AOSM:
 
         uBlock, uTrace = self.split(u)
         return uBlock, uTrace, len(self.WTrace), a # return updated solution for the subdomain
+
+    def main(self,tol,maxit,sym=False):
+        # initial guess
+        # problem parameters
+        self.setup() # setup matrices and vectors
+
+        # prepare for global iteration
+        uBlock, uTrace, N_it, _ = self.adaptTransmission(tol, maxit) # find adapted transmission conditions
+        self.T = self.formT(sym) # update the T matrix for this block
+        N_total = self.comm.allreduce(N_it, op=MPI.SUM) # sum number of iterations from all processes
+        if self.rank==0:
+            print(f"Total number of iterations to adapt TCs: {N_total}", flush=True)
+        self.comm.Barrier() # synchronize processes
+
+        sys = self.formSys(self.formS())
+        res = self.formResidual(uBlock, uTrace)
+
+        # main loop
+        counter=0
+        while res > 1e-8: # while residual is large
+            rhsTrace = self.formRHS(uBlock, uTrace)
+            u = sys.solve(np.concatenate((self.rhsBlock, rhsTrace))) # solve the global system
+            uBlock, uTrace = self.split(u) # store new solutions
+
+            res = self.formResidual(uBlock, uTrace) # update residual
+            counter+=1 # increment counter
+            if self.rank==0:
+                print(f"Iteration: {counter}, Residual: {res}", flush=True)
+
+        # average uTrace over all neighbouring processes
+        uTraceGlobal = self.globalizeUTrace(uTrace)
+        return uBlock, uTraceGlobal

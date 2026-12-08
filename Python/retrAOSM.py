@@ -11,7 +11,7 @@ from mpi4py import MPI
 from AOSM import AOSM, LUSys
 
 class retrAOSM(AOSM):
-    def restrictTrace(self):
+    def setup(self):
         # row and column indices of the trace block that are non-zero in the bottom left and top right blocks
         self.traceRows = np.flatnonzero(np.any(self.bottomLeft != 0, axis=1))
         self.traceCols = np.flatnonzero(np.any(self.topRight != 0, axis=0))
@@ -45,7 +45,7 @@ class retrAOSM(AOSM):
         for j, (ri, ci) in self.nbr.items():
             self.weights[j] = recv[j] # store weights for each neighbour
 
-    def formSys(self, T):
+    def formSys(self, T): # replaces method in base class
         # form the main system on the subdomains
         return LUSys(self.block, self.topRight, self.bottomLeft, self.traceLocal + T)
 
@@ -91,7 +91,7 @@ class retrAOSM(AOSM):
         res += np.linalg.norm(resTrace)**2
         return np.sqrt(res)
 
-    def sumNeighbours(self, obj, type='row'):
+    def sumNeighbours(self, obj, type='row'): # unique to this class
         # sum an object over all neighbouring ranks
         send = [None]*self.size # initialize data to send to other ranks
         for j, (ri, ci) in self.nbr.items(): # for each neighbouring rank
@@ -112,64 +112,33 @@ class retrAOSM(AOSM):
                 out[ci] += recv[j]
         return out
 
-    def main(self,tol,maxit,sym=False):
-        # initial guess
-        # problem parameters
-
-        self.restrictTrace() # setup matrices and vectors
-
-        # prepare for global iteration
-        uBlock, uTrace, N_it, _ = self.adaptTransmission(tol, maxit) # find adapted transmission conditions
-        self.T = self.formT(sym) # update the T matrix for this block
-        N_total = self.comm.allreduce(N_it, op=MPI.SUM) # sum number of iterations from all processes
-        if self.rank==0:
-            print(f"Total number of iterations to adapt TCs: {N_total}", flush=True)
-        self.comm.Barrier() # synchronize processes
-
+    def formS(self):
         # gather all T matrices from all processes
-        S = self.sumNeighbours(self.T, 'mat')
-        sys = self.formSys(S)
+        return self.sumNeighbours(self.T, 'mat')
 
-        traceCols = self.trace[:,self.traceCols]
+    def formRHS(self,uBlock,uTrace):
+        # build right hand side
+        # off diagonal portions of Att
+        send = [None]*self.size
+        for j, (ri,ci) in self.nbr.items():
+            uTrace_j = uTrace * self.weights[j] # weighted average for prolongation (important when multiplying by Att)
+            uTrace_j[ci] = 0 # remove any part associated with i-th trace (I - Ri'Ri)
+            send[j] = self.trace[:,self.traceCols] @ uTrace_j # multiply all rows of Att by neighbouring uTrace
+        recv = self.comm.alltoall(send) # receive neighbouring uTrace contributions
+        rhsOffDiagonal = np.zeros(uTrace.shape)
+        for j in self.nbr:
+            rhsOffDiagonal += recv[j][self.traceRows] # sum up all neighbouring uTrace contributions
 
-        res = self.formResidual(uBlock, uTrace)
-
-        # main loop
-        counter=0
-        while res > 1e-8: # while residual is large
-            # build right hand side
-            # off diagonal portions of Att
-            send = [None]*self.size
-            for j, (ri,ci) in self.nbr.items():
-                uTrace_j = uTrace * self.weights[j] # weighted average for prolongation (important when multiplying by Att)
-                uTrace_j[ci] = 0 # remove any part associated with i-th trace (I - Ri'Ri)
-                send[j] = traceCols @ uTrace_j # multiply all rows of Att by neighbouring uTrace
-            recv = self.comm.alltoall(send) # receive neighbouring uTrace contributions
-            rhsOffDiagonal = np.zeros(uTrace.shape)
-            for j in self.nbr:
-                rhsOffDiagonal += recv[j][self.traceRows] # sum up all neighbouring uTrace contributions
-
-            # local transmission conditions
-            # temp = self.bottomLeft @ uBlock
-            send = [None]*self.size
-            for j, (ri,ci) in self.nbr.items():
-                send[j] = self.T[np.ix_(ri,ci)] @ uTrace[ci] - self.bottomLeft[ri,:] @ uBlock
-            recv = self.comm.alltoall(send)
-            rhsTrace = np.zeros(uTrace.shape)
-            for j, (ri,ci) in self.nbr.items():
-                rhsTrace[ri] += recv[j]
-            rhsTrace += self.rhsTrace[self.traceRows]
-            rhsTrace -= rhsOffDiagonal
-
-            u = sys.solve(np.concatenate((self.rhsBlock, rhsTrace))) # solve the (restricted) global system
-            uBlock, uTrace = self.split(u) # store new solutions
-
-            res = self.formResidual(uBlock, uTrace) # update residual
-            counter+=1 # increment counter
-            if self.rank==0:
-                print(f"Iteration: {counter}, Residual: {res}", flush=True)
-
-        # average uTrace over all neighbouring processes
-        uTraceGlobal = self.globalizeUTrace(uTrace)
-        return uBlock, uTraceGlobal
+        # local transmission conditions
+        # temp = self.bottomLeft @ uBlock
+        send = [None]*self.size
+        for j, (ri,ci) in self.nbr.items():
+            send[j] = self.T[np.ix_(ri,ci)] @ uTrace[ci] - self.bottomLeft[ri,:] @ uBlock
+        recv = self.comm.alltoall(send)
+        rhsTrace = np.zeros(uTrace.shape)
+        for j, (ri,ci) in self.nbr.items():
+            rhsTrace[ri] += recv[j]
+        rhsTrace += self.rhsTrace[self.traceRows]
+        rhsTrace -= rhsOffDiagonal
+        return rhsTrace
 # could the low order of accuracy be caused by kitty-corner subdomains at crosspoints?
