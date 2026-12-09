@@ -69,7 +69,7 @@ class AOSM:
 
     def formSys(self, T):
         # form the main system on the subdomains
-        return LUSys(self.block, self.topRight, self.bottomLeft, self.trace + self.T0)
+        return LUSys(self.block, self.topRight, self.bottomLeft, self.trace + T)
 
     def split(self, u):
         uBlock = u[:self.sizeBlock]
